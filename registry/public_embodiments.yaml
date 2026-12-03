@@ -1,0 +1,63 @@
+# Embodiment registry for public LeRobot datasets (real hardware).
+#
+# Canonical multi-embodiment schema, per frame:
+#   t [s] | state, action: arm joints [rad] + gripper [0..1, 0 = closed] | episode | embodiment
+# Joint order is the registry order below; cross-embodiment models zero-pad to the largest DOF and mask.
+#
+# Values marked "spec" come from the robot's documentation conventions; values marked "data" were measured
+# from the dataset itself because no spec was published with it. Data-derived values are a known weakness.
+
+canonical:
+  angle_unit: rad
+  gripper_range: [0.0, 1.0]
+  gripper_clip_tolerance: 0.10     # within this of [0, 1]: clip and log; further out: quarantine
+
+embodiments:
+  so100:
+    dataset: lerobot/svla_so100_pickplace
+    license: apache-2.0
+    fps: 30
+    arms: 1
+    joints: [shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll]
+    source_names: [main_shoulder_pan, main_shoulder_lift, main_elbow_flex, main_wrist_flex, main_wrist_roll]
+    angle_unit: deg                 # data: joint ranges of +-90 are only plausible in degrees
+    joint_limits_canonical_rad:     # envelope only (+-pi): no per-joint spec was published with the dataset
+      shoulder_pan: [-3.1416, 3.1416]
+      shoulder_lift: [-3.1416, 3.1416]
+      elbow_flex: [-3.1416, 3.1416]
+      wrist_flex: [-3.1416, 3.1416]
+      wrist_roll: [-3.1416, 3.1416]
+    max_joint_speed_rad_s: 6.0      # spec-like: hobby servos, ~0.17 s / 60 deg
+    gripper:
+      source_name: main_gripper
+      raw_closed: 0.0               # data: minimum observed command
+      raw_open: 35.0                # data: ~max observed (34.9); no spec published with the dataset
+
+  aloha:
+    dataset: lerobot/aloha_static_coffee
+    license: mit
+    fps: 50
+    arms: 2
+    joints: [left_waist, left_shoulder, left_elbow, left_forearm_roll, left_wrist_angle, left_wrist_rotate,
+             right_waist, right_shoulder, right_elbow, right_forearm_roll, right_wrist_angle, right_wrist_rotate]
+    source_names: [left_waist, left_shoulder, left_elbow, left_forearm_roll, left_wrist_angle, left_wrist_rotate,
+                   right_waist, right_shoulder, right_elbow, right_forearm_roll, right_wrist_angle, right_wrist_rotate]
+    angle_unit: rad                 # spec: ALOHA logs Dynamixel joint angles in rad
+    joint_limits_canonical_rad:     # envelope only (+-pi): no per-joint spec was published with the dataset
+      left_waist: [-3.1416, 3.1416]
+      left_shoulder: [-3.1416, 3.1416]
+      left_elbow: [-3.1416, 3.1416]
+      left_forearm_roll: [-3.1416, 3.1416]
+      left_wrist_angle: [-3.1416, 3.1416]
+      left_wrist_rotate: [-3.1416, 3.1416]
+      right_waist: [-3.1416, 3.1416]
+      right_shoulder: [-3.1416, 3.1416]
+      right_elbow: [-3.1416, 3.1416]
+      right_forearm_roll: [-3.1416, 3.1416]
+      right_wrist_angle: [-3.1416, 3.1416]
+      right_wrist_rotate: [-3.1416, 3.1416]
+    max_joint_speed_rad_s: 6.0
+    gripper:                        # ALOHA already normalises grippers to ~[0, 1] (spec convention)
+      source_names: [left_gripper, right_gripper]
+      raw_closed: 0.0
+      raw_open: 1.0

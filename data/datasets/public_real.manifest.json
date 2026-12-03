@@ -1,0 +1,169 @@
+{
+  "dataset": "public_real",
+  "version": "cadb9935032d",
+  "created_unix": 1796300980,
+  "schema": "t [s] | state, action = joints [rad] + grippers [0..1] | episode | per-embodiment arrays",
+  "registry_sha256": "5161aa9ff30761a3cd7753aa74ecb1d0820e870eec72ed11ddeb3c58c296671e",
+  "content_sha256": "cadb9935032dff7a8cfb9ef13f3e951b1e20131bfae18580bd7f241708080fbc",
+  "data_file_sha256": "70ef1860f07bbee6243ea5ecbf13f8d8509e9a48543a2e2a7e8b725d35be6e24",
+  "source_files_sha256": {
+    "svla_so100_pickplace\\data\\chunk-000\\file-000.parquet": "e74b2786f24bc5bb8d9e6b82f5f16cc4ae921fcaf42cabdcb9bf939ca78767e1",
+    "aloha_static_coffee\\data\\chunk-000\\file-000.parquet": "ed62be90cd794f6672b26485be2b01af47409ba4cd31042fe261ddc79090bcc1"
+  },
+  "embodiments": {
+    "so100": {
+      "dataset": "lerobot/svla_so100_pickplace",
+      "license": "apache-2.0",
+      "fps": 30,
+      "arms": 1,
+      "dims": {
+        "joints": 5,
+        "grippers": 1,
+        "total": 6
+      },
+      "unit_conversion": "joints deg -> rad; gripper [0.0, 35.0] -> [0, 1]",
+      "episodes": {
+        "total": 50,
+        "accepted": 50,
+        "quarantined": 0
+      },
+      "checks_pass_fail": {
+        "finite": [
+          50,
+          0
+        ],
+        "frames_contiguous": [
+          50,
+          0
+        ],
+        "timestamps_monotonic": [
+          50,
+          0
+        ],
+        "state_joint_limits": [
+          50,
+          0
+        ],
+        "state_gripper_range": [
+          50,
+          0
+        ],
+        "action_joint_limits": [
+          50,
+          0
+        ],
+        "action_gripper_range": [
+          50,
+          0
+        ],
+        "no_velocity_spikes": [
+          50,
+          0
+        ],
+        "not_static": [
+          50,
+          0
+        ],
+        "action_state_consistent": [
+          50,
+          0
+        ]
+      },
+      "quarantine": [],
+      "findings": {
+        "timestamps_idealised_all_episodes": true,
+        "frames_per_episode": [
+          326,
+          380,
+          575
+        ],
+        "episodes_with_gripper_clipping": 4,
+        "gripper_frames_clipped_total": 8,
+        "velocity_spike_frames_total": 0,
+        "idle_head_frames_median": 58.0,
+        "idle_tail_frames_median": 25.0,
+        "idle_fraction_median": 0.20811906852293155,
+        "action_to_state_lag_frames_median": 3.0,
+        "action_to_state_lag_ms_median": 100.0,
+        "tracking_err_at_lag_deg_median": 0.570215867400419
+      }
+    },
+    "aloha": {
+      "dataset": "lerobot/aloha_static_coffee",
+      "license": "mit",
+      "fps": 50,
+      "arms": 2,
+      "dims": {
+        "joints": 12,
+        "grippers": 2,
+        "total": 14
+      },
+      "unit_conversion": "joints rad -> rad; gripper [0.0, 1.0] -> [0, 1]",
+      "episodes": {
+        "total": 50,
+        "accepted": 50,
+        "quarantined": 0
+      },
+      "checks_pass_fail": {
+        "finite": [
+          50,
+          0
+        ],
+        "frames_contiguous": [
+          50,
+          0
+        ],
+        "timestamps_monotonic": [
+          50,
+          0
+        ],
+        "state_joint_limits": [
+          50,
+          0
+        ],
+        "state_gripper_range": [
+          50,
+          0
+        ],
+        "action_joint_limits": [
+          50,
+          0
+        ],
+        "action_gripper_range": [
+          50,
+          0
+        ],
+        "no_velocity_spikes": [
+          50,
+          0
+        ],
+        "not_static": [
+          50,
+          0
+        ],
+        "action_state_consistent": [
+          50,
+          0
+        ]
+      },
+      "quarantine": [],
+      "findings": {
+        "timestamps_idealised_all_episodes": true,
+        "frames_per_episode": [
+          1100,
+          1100,
+          1100
+        ],
+        "episodes_with_gripper_clipping": 5,
+        "gripper_frames_clipped_total": 2729,
+        "velocity_spike_frames_total": 0,
+        "idle_head_frames_median": 1.0,
+        "idle_tail_frames_median": 0.0,
+        "idle_fraction_median": 0.0018181818181818182,
+        "action_to_state_lag_frames_median": 4.0,
+        "action_to_state_lag_ms_median": 80.0,
+        "tracking_err_at_lag_deg_median": 0.4531760342251204
+      }
+    }
+  }
+}

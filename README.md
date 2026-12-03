@@ -116,6 +116,55 @@ precisely than the rest.
    the time step changes: stick-slip plus resonance amplifies tiny numerical differences. Task-level metrics
    are more trustworthy than raw trajectory error.
 
+## Real public data: harmonisation + offline training on two real robots
+The simulated labs above have known, injected defects. To check that the pipeline survives real data, it was run on
+two public LeRobot datasets recorded on **real hardware** with different embodiments, units and rates:
+
+| | SO-100 (`lerobot/svla_so100_pickplace`) | ALOHA (`lerobot/aloha_static_coffee`) |
+|---|---|---|
+| Arms / joints / grippers | 1 / 5 / 1 | 2 / 12 / 2 |
+| Raw units | joints in **degrees**, gripper 0-35 | joints in rad, gripper ~0-1 |
+| Rate | 30 Hz | 50 Hz |
+| Episodes accepted | 50 / 50 | 50 / 50 |
+| Leader-to-follower lag (measured) | **3 frames = 100 ms** | **4 frames = 80 ms** |
+| Tracking error at that lag | 0.57 deg | 0.45 deg |
+| Idle frames (head + tail, median) | **20.8 %** of each episode | 0.2 % |
+| Gripper frames outside [0, 1] | 8 (4 episodes) | **2729** (5 episodes): calibration offset |
+| Timestamps | idealised (`frame / fps`), not measured | idealised |
+
+[registry/public_embodiments.yaml](registry/public_embodiments.yaml) maps both into one schema (joints rad, grippers
+[0, 1]) and marks each value as *spec* or *data-derived*. [simstack/data/public.py](simstack/data/public.py) runs the
+checks and writes a content-hashed snapshot (`public_real` version `cadb9935032d`) with source-file hashes.
+Real data has no ground-truth defect list, so checks report **findings** and quarantine only unusable episodes.
+
+**Offline BC** ([simstack/public_train.py](simstack/public_train.py)): predict the operator command from the robot
+state (current state, velocity, time). Each robot has 10 test, 5 validation and 35 train episodes (split by episode),
+3 seeds. Joint RMSE vs the recorded command on held-out episodes:
+
+| Model | SO-100 joint RMSE | ALOHA joint RMSE | SO-100 gripper | ALOHA gripper |
+|---|---|---|---|---|
+| hold (`action = state`) | 2.46 deg | 1.24 deg | 0.107 | 0.059 |
+| constant velocity x measured lag | 1.13 deg | 0.70 deg | 0.098 | 0.059 |
+| ridge regression | 0.83 deg | 0.34 deg | 0.054 | 0.020 |
+| **MLP per robot** | **0.68 deg** (-72 % vs hold) | **0.29 deg** (-77 %) | **0.027** | 0.015 |
+| MLP shared, harmonised (padded to 14 dims + mask + embodiment id) | 0.73 deg | 0.29 deg | 0.040 | 0.015 |
+| MLP shared, **no harmonisation** (SO-100 left in degrees, one global normaliser) | 0.68 deg | **2.38 deg** (8x worse) | 0.027 | 0.013 |
+
+What this shows, and what it doesn't:
+- **The measured lag is useful on its own.** Extrapolating velocity over the 3-4 frame lag found by the validator
+  halves the error of "hold". The learned models then remove most of what's left.
+- **Skipping harmonisation silently breaks the other robot.** Naive concatenation looks fine on SO-100, whose degree
+  values dominate the normaliser, while ALOHA's joint error gets 8x worse. Nothing crashes or warns.
+- **Sharing data across embodiments did not help here**, not even with only 3 SO-100 training episodes
+  (per-robot 0.98 deg vs shared 1.01 deg). Two very different robots doing different tasks don't share enough
+  structure for a small MLP. I report this as a negative result rather than tuning until it flips.
+- **This is offline evaluation only.** Without the robots or scenes there is no closed-loop task success, and
+  predicting a teleoperator's next command from proprioception alone is easier than the real task (no vision).
+  The sim stack above is where closed-loop, sim-vs-real evaluation is done.
+
+Numbers: `results_public/public_train_report.json`. Reproduce: `python run_public.py` (downloads ~2 files per
+dataset, then harmonises and trains, ~3 min on GPU).
+
 ## Pipeline
 
 ```
@@ -197,19 +246,20 @@ scored 100%), so the tolerance was tightened.
   correction only adds sampling noise. On real hardware the bias term is what protects you.
 - **The main experiments ran on the custom NumPy engine** (batched, so 2000 episodes run at once). It was then
   verified against MuJoCo (table above). The friction model is the one known difference.
-- No vision, no contact-rich grasping, single arm.
+- No vision, no contact-rich grasping, single arm in sim. Public real data is evaluated offline only.
 
 ## Next steps
 1. Isaac Sim, using the same asset-parity check as MuJoCo. Rerun the eval matrix on the MuJoCo backend.
 2. A physical SO-101 arm: replace `RealArm`, rerun `sysid` and `eval` unchanged.
 3. Gear backlash and contact in the MuJoCo-real arm. Gate integral action on policy confidence.
-4. Run the harmonizer on public LeRobot / Open X-Embodiment datasets.
+4. Extend the public-data run to Open X-Embodiment and add images (offline BC with vision).
 5. Bimanual mounting study: sweep base distance and angle, plot the dual-reachable workspace.
 
 ## Reproduce
 ```powershell
 pip install -r requirements.txt
 python run_all.py            # data → sysid → data_cal → train → eval → analyze (~30 min; sysid & eval dominate)
+python run_public.py        # real public data: fetch -> harmonise -> train
 python -m pytest -q tests
 
 # MuJoCo parity (Python 3.12 venv)

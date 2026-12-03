@@ -149,3 +149,40 @@ def test_flexible_gear_model_holds_still():
     for _ in range(25):
         s.step_control(s.hist[0])
     assert np.abs(s.q - q0).max() < 1e-3
+
+
+def _public_registry():
+    from pathlib import Path
+    from simstack.data.public import load_registry
+    return load_registry(Path(__file__).resolve().parents[1] / "registry/public_embodiments.yaml")
+
+
+def test_public_canonical_units():
+    """SO-100 degrees -> rad, gripper raw [0, 35] -> [0, 1]."""
+    import pandas as pd
+    from simstack.data.public import to_canonical
+    reg = _public_registry()
+    names = ["main_shoulder_pan", "main_shoulder_lift", "main_elbow_flex", "main_wrist_flex", "main_wrist_roll",
+             "main_gripper"]
+    info = {"features": {"observation.state": {"names": names}, "action": {"names": names}}}
+    row = np.array([90.0, -45.0, 0.0, 180.0, 30.0, 17.5])
+    df = pd.DataFrame({"observation.state": [row], "action": [row]})
+    s, a, n_j, n_g = to_canonical(df, info, reg, "so100")
+    assert (n_j, n_g) == (5, 1)
+    assert np.allclose(s[0], [np.pi / 2, -np.pi / 4, 0, np.pi, np.pi / 6, 0.5])
+
+
+def test_public_lag_detected_and_glitch_quarantined():
+    from simstack.data.public import validate_episode
+    reg = _public_registry()
+    e, canon = reg["embodiments"]["so100"], reg["canonical"]
+    T = 200
+    t = np.arange(T) / e["fps"]
+    action = np.c_[0.8 * np.sin(np.outer(t, [1.0, 1.3, 0.7, 1.1, 0.9])), 0.5 + 0.3 * np.sin(t)]
+    state = np.vstack([np.repeat(action[:1], 3, 0), action[:-3]])          # follower lags 3 frames
+    c, f = validate_episode(t, np.arange(T), state, action, 5, e, canon)
+    assert all(c.values()) and f["action_to_state_lag_frames"] == 3 and f["timestamps_idealised"]
+    bad = state.copy()
+    bad[100, 0] += 1.0                                                    # 1 rad jump in one frame
+    c, _ = validate_episode(t, np.arange(T), bad, action, 5, e, canon)
+    assert not c["no_velocity_spikes"]
