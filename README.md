@@ -20,7 +20,7 @@ before you can trust that number? Full problem statement: [PROBLEM_STATEMENT.md]
 | **Checkpoint selection** | Nominal sim picks a checkpoint that reaches **87.8%** real. Calibrated sim picks one that reaches **99.9%** real |
 | **Training on calibrated sim** | Best real success **91.4% → 100%** (N=2000) |
 | **MuJoCo parity** | Same arm generated as MJCF from the same parameters. Mass matrix equal to **machine precision** (2e-16) and bias forces within 5e-10 Nm. Trajectories agree to **0.008°** RMSE (0.033° with Coulomb friction). Task outcome agrees on **99.5%** of episodes |
-| **Stress test (MuJoCo-real, unmodelled dynamics)** | Calibration still cuts tracking error **81%** and ranks checkpoints far better (Spearman 0.83 vs 0.38), but absolute success is over-predicted by 31 pt. Honest limits are [below](#stress-test-mujoco-as-real-with-dynamics-the-model-cannot-represent) |
+| **Stress test (MuJoCo-real, unmodelled dynamics)** | Extending the model (payload, cable, gear flex) cuts held-out error to **0.123°** and sim-vs-real prediction error to **0.9 pt**, and recovers the hidden cable/gear parameters within ~8%. Integral action lifts a nominal-model policy from **40% → 100%**. Details [below](#stress-test-mujoco-as-real-with-dynamics-the-rigid-model-cannot-represent) |
 | **Small → large prediction** | With **20 real trials** per checkpoint, calibrated sim + real gives **1.8 pt** error vs the N=2000 truth. Real trials alone need **~74 trials** to match that. Wilson 95% CIs reach **96–97%** empirical coverage |
 
 ![checkpoint curves](results/figs/checkpoint_curves.png)
@@ -37,49 +37,84 @@ calibrated-sim data closes the gap, and the nominal sim now **under**-predicts r
 
 ![sysid](results/figs/sysid_heldout.png)
 
-## Stress test: MuJoCo as "real", with dynamics the model cannot represent
+## Stress test: MuJoCo as "real", with dynamics the rigid model cannot represent
 
 The twin above shares the custom engine's equations, so calibration can be near perfect. To test the
-pipeline under **model-class mismatch** (the real sim-to-real situation), "real" becomes a MuJoCo arm
-([simstack/mj_real.py](simstack/mj_real.py)) with effects the custom engine has no terms for:
+pipeline under **model-class mismatch**, "real" becomes a MuJoCo arm ([simstack/mj_real.py](simstack/mj_real.py))
+with effects the original rigid model has no terms for:
 
 | Unmodelled effect | Value |
 |---|---|
-| Flexible gearboxes (motor rotor → torsional spring → link), servo on output encoder | k = 450 / 300 / 80 Nm/rad |
-| Cable bundle spring on the shoulder | 1.2 Nm/rad |
+| Flexible gearboxes (motor rotor → torsional spring → link), servo on the output encoder | k = 450 / 300 / 80 Nm/rad |
+| Cable bundle spring on the shoulder | 1.2 Nm/rad, relaxed at 1.0 rad |
 | Off-centre gripper payload at the tip | 150 g, offset (20, −25) mm |
 | Hard-constraint Coulomb friction, implicit-fast integrator | MuJoCo `frictionloss` |
 
-The pipeline runs unchanged (`SIMSTACK_REAL=mujoco .venv\Scripts\python run_all.py sysid data_cal train eval analyze`).
-Results are in [results_mujoco_real/](results_mujoco_real/).
+### v1: a robot nobody would ship (kept as a diagnostic lesson)
+The first version used light gearbox damping. Every metric looked bad (best real success 28%, calibrated sim
+31 pt too optimistic; see [results_mujoco_v1/](results_mujoco_v1/)). Debugging showed why: a **hold-still test**
+found the wrist wobbling 1.8° peak-to-peak with a constant command. Reading the encoder on the far side of a
+springy, barely damped gear makes a **non-collocated servo limit cycle**. No model was going to fix a robot
+that oscillates on its own. A real team would retune it, so **v2 uses realistic gear damping** (4.0 / 2.5 / 0.5
+Nm·s/rad, wobble < 0.003°) with the same stiffness, payload and cable. Lesson: check that the hardware is
+healthy before blaming the sim.
 
-| Metric | Twin (same model class) | MuJoCo-real (mismatch) |
+### v2: rigid model vs extended model, with and without integral action
+Two fixes, run through the unchanged pipeline (`SIMSTACK_REAL=mujoco SIMSTACK_MODEL=rigid|ext`):
+1. **Model expansion** ([simstack/arm.py](simstack/arm.py), [simstack/sysid.py](simstack/sysid.py)): the custom engine
+   gains a tip payload (mass + offset), a shoulder cable spring and a two-mass gearbox model. System ID grows from
+   10 to 21 parameters, warm-started from the rigid fit. The priors deliberately differ from the truth (stiff gears, 50 g payload, no cable).
+2. **Integral action** ([simstack/task.py](simstack/task.py) `IntegralAction`): a wrapper for *any* policy that integrates
+   the joint error near the goal (gated, clipped) to reject static loads the model does not know.
+
+| Metric (MuJoCo-real v2) | Rigid model | **Extended model** |
 |---|---|---|
-| Held-out tracking RMSE, nominal → calibrated | 4.90° → 0.115° (−98%) | 5.87° → 1.14° (**−81%**) |
-| Latency recovered | 10 / 10 steps | 10 / 10 steps |
-| Fitted parameters | within 2% of truth | **physically distorted** (wrist mass ×3.0, damping ×2.5–6.2) |
-| Sim vs real error over checkpoints: nominal / calibrated | 19.4 / 0.5 pt | 44.5 / **31.8 pt** |
-| Checkpoint rank correlation: nominal / calibrated | 0.59 / 0.997 | 0.38 / **0.83** |
-| Calibrated sim picks the best real checkpoint | yes | **yes** (ep008: 14.6% real) |
-| Best real success | 100% | **27.7%** (calibrated expert) |
+| Held-out tracking RMSE (nominal: 5.53°) | 0.395° | **0.123°** (noise floor 0.114°) |
+| Calibrated sim vs real, mean abs. error over checkpoints | 3.1 pt (optimistic by 3.1) | **0.9 pt** (bias −0.8) |
+| Checkpoint rank correlation (nominal sim: −0.13) | 1.000 | 0.998 |
+| Picks the best real checkpoint | yes (100% real) | yes (100% real) |
+| Calibrated expert / best BC, real success | 100% / 100% | 100% / 100% |
+| Noise estimate from residual differences | 0.0020 rad | 0.0020 rad (true 0.002) |
 
-![MuJoCo-real sysid](results_mujoco_real/figs/sysid_heldout.png)
+**The extended fit recovers the hidden physics** (effective values = true / motor gain 0.85, because gain is not identifiable):
+
+| Parameter | Identified | True (effective) |
+|---|---|---|
+| Cable spring k / rest angle | 1.40 Nm/rad / 1.007 rad | 1.41 / 1.000 |
+| Gear stiffness sh / el / wr | 500 / 326 / 90 Nm/rad | 529 / 353 / 94 |
+| Gear damping sh / el / wr | 5.5 / 3.3 / 0.60 | 4.7 / 2.9 / 0.59 |
+| Payload mass / offset | 151 g / (26, −29) mm | 176 g / (20, −25) mm |
+
+The payload trades off against the wrist link's mass (both sit on the last link), so they are identified less
+precisely than the rest.
+
+**Integral action** (real success, N = 2000):
+
+| Agent | Without | With integral |
+|---|---|---|
+| Expert using the *nominal* model | 70.9% | **100%** |
+| BC trained on nominal-sim demos, epoch 20 | 40.3% | **100%** |
+| BC trained on nominal-sim demos, epoch 8 | 7.0% | **89.3%** |
+| BC trained on calibrated demos, epoch 12 | 100% | 100% |
+| BC trained on calibrated demos, epoch 3 (undertrained) | 25.4% | **0.0%** ⚠ |
+
+![v2 extended checkpoint curves](results_mujoco_v2_ext/figs/checkpoint_curves.png)
 
 **What this shows:**
-1. **Calibration still helps, but cannot close an unmodelled gap.** Tracking error drops 81%, yet the real
-   wrist shows a gear-flex oscillation (black trace) that no parameter of the custom engine can produce.
-2. **Distorted parameters are a diagnostic.** When a fit needs a ×3 wrist mass and ×6 damping to match, the
-   model class is wrong. Here they absorb the payload and the gear dynamics.
-3. **The calibrated sim is still the better ranking tool** (Spearman 0.83 vs 0.38, and it picks the best real
-   checkpoint), even though its absolute success rates are 31 pt too optimistic.
-4. **A single global bias correction fails.** The sim's bias varies by checkpoint, so "calibrated sim + 20 real
-   trials" (27 pt error) is far worse than **20 real trials alone (2.6 pt)**. With a mismatched model, small
-   real tests are the trustworthy number, and the sim is best used for ranking.
-5. **The 5 mm task needs disturbance rejection.** The payload and cable add static torques. P-only feedback
-   leaves 2.5–7 mm errors, which an integral term or a richer model would remove.
-
-**Next fix (not yet done):** extend the identified model with the terms the residuals point to (tip payload
-mass + offset, a linear shoulder spring, a gear-flex mode), and add integral action to the policy.
+1. **Calibration or integral action each fix this task on a healthy robot.** Calibration fixes the model;
+   integral action makes the controller robust to the model being wrong. Together they are belt and braces.
+2. **A richer model buys prediction accuracy, not task success here.** With the extended model the sim
+   predicts real success to 0.9 pt instead of 3.1 pt, which is what an evaluation team cares about. The policies were
+   already at 100% with the rigid model.
+3. **Residuals guide model expansion.** The terms added were exactly the ones the rigid fit's distortions pointed to
+   (an inflated wrist mass suggested a payload; inflated damping suggested gear dynamics), and the expanded
+   fit recovers them physically.
+4. **Integral action is not free.** It turns a weak, undertrained policy (epoch 3) from 25% into 0%, because
+   integrating toward the goal from a bad state pushes it the wrong way. Gate it on policy quality.
+5. **Trajectory RMSE has a floor for flexible joints.** With the true structure, the custom engine and MuJoCo
+   still differ by ~1° on v1's wrist. Each engine also disagrees with *itself* by a similar amount when only
+   the time step changes: stick-slip plus resonance amplifies tiny numerical differences. Task-level metrics
+   are more trustworthy than raw trajectory error.
 
 ## Pipeline
 
@@ -167,7 +202,7 @@ scored 100%), so the tolerance was tightened.
 ## Next steps
 1. Isaac Sim, using the same asset-parity check as MuJoCo. Rerun the eval matrix on the MuJoCo backend.
 2. A physical SO-101 arm: replace `RealArm`, rerun `sysid` and `eval` unchanged.
-3. Add unmodelled effects to the twin (backlash, cable spring) to stress the sim + small-real estimator.
+3. Gear backlash and contact in the MuJoCo-real arm. Gate integral action on policy confidence.
 4. Run the harmonizer on public LeRobot / Open X-Embodiment datasets.
 5. Bimanual mounting study: sweep base distance and angle, plot the dual-reachable workspace.
 

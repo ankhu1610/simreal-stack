@@ -38,6 +38,7 @@ def build_mjcf(p: ArmParams, coulomb: bool = True) -> str:
         for i, j in enumerate(joints))
     return f"""<mujoco model="planar3dof">
   <compiler angle="radian" autolimits="true"/>
+  <size memory="256K"/>
   <option timestep="{PHYS_DT}" gravity="0 {-G} 0" integrator="Euler">
     <flag contact="disable"/>
   </option>

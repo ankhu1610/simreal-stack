@@ -2,7 +2,10 @@
 
 Which robot plays "real" is set by the SIMSTACK_REAL environment variable:
   twin    (default) same-model-class twin in the custom engine            -> results/
-  mujoco  MuJoCo arm with unmodelled dynamics (needs the 3.12 venv)        -> results_mujoco_real/
+  mujoco  MuJoCo arm with unmodelled dynamics, v2 hardware (3.12 venv)  -> results_mujoco_v2[_ext]/
+and which model system ID fits by SIMSTACK_MODEL:
+  rigid   (default) rigid links, friction, armature, latency (10 params)
+  ext     + tip payload, shoulder cable spring, gearbox stiffness/damping (21 params)
 
 Every stage writes to data/ or results/ and later stages read those files, so stages can be rerun alone.
 """
@@ -26,7 +29,9 @@ REG = ROOT / "registry/embodiments.yaml"
 DS = ROOT / "data/datasets"
 REAL = os.environ.get("SIMSTACK_REAL", "twin")
 assert REAL in ("twin", "mujoco"), REAL
-SUFFIX = "" if REAL == "twin" else "_mujoco_real"
+MODEL = os.environ.get("SIMSTACK_MODEL", "rigid")
+assert MODEL in ("rigid", "ext"), MODEL
+SUFFIX = ("" if REAL == "twin" else "_mujoco_v2") + ("" if MODEL == "rigid" else "_ext")
 RES = ROOT / ("results" + SUFFIX)
 RES.mkdir(exist_ok=True)
 
@@ -73,6 +78,14 @@ def stage_sysid():
     sid = S.SysID(q0, cmds, y)
     t = time.time()
     theta, rep = sid.fit()
+    if MODEL == "ext":
+        # model expansion: start from the rigid fit (latency fixed at its profile-likelihood optimum)
+        rep["rigid_stage"] = {"latency_steps": rep["latency_steps"], "fit_rmse_rad": rep["fit_rmse_rad"]}
+        sid_r = sid
+        sid = S.SysID(q0, cmds, y, ext=True)
+        theta, rep2 = sid.fit(coarse=(sid_r.latency,), refine=False,
+                              theta0=np.concatenate([theta, np.zeros(len(S.EXT_NAMES) - S.N_P)]), polish=80)
+        rep.update(rep2)
     # Sensor noise: white noise dominates sample-to-sample differences of the residual, while model error is smooth,
     # so std(diff(residual))/sqrt(2) estimates noise even when the model is wrong.
     resid = S.run_commands(ArmSim(sid.params().copy(obs_noise=0.0), 6), q0, cmds) - y
@@ -81,7 +94,7 @@ def stage_sysid():
     P = sid.params().copy(obs_noise=noise)
     q0h, cmdh = S.excitation_commands(np.random.default_rng(99), 8, amp=0.45)
     yh = S.run_commands(make_real(8, seed=7), q0h, cmdh)
-    out = {"fit_seconds": time.time() - t, **rep, "params": dict(zip(S.PARAM_NAMES, np.exp(theta).tolist())),
+    out = {"fit_seconds": time.time() - t, **rep, "model": MODEL, "identified": sid.physical_params(),
            "heldout_rmse_deg": {"nominal": S.tracking_rmse(nominal_params(), q0h, cmdh, yh),
                                 "calibrated": S.tracking_rmse(P, q0h, cmdh, yh)},
            "calibrated_params": params_to_json(P)}
@@ -120,7 +133,7 @@ def stage_train():
 def stage_eval(n_sim=500, n_real=2000):
     """Paired evaluation: every policy sees the same goals/starts (fixed seeds) in every environment."""
     from simstack.policy import load_policy
-    from simstack.task import Expert, rollout, sample_goals, sample_starts
+    from simstack.task import Expert, IntegralAction, rollout, sample_goals, sample_starts
     P = calibrated_params()
     rng = np.random.default_rng(12345)
     N = max(n_sim, n_real)
@@ -132,7 +145,11 @@ def stage_eval(n_sim=500, n_real=2000):
     agents = {"expert_nominal": Expert(nominal_params()), "expert_calibrated": Expert(P)}
     for name, folder in (("nominal", "nominal"), ("calibrated", "calibrated" + SUFFIX)):
         for ck in sorted((ROOT / f"checkpoints/{folder}").glob("*.pt")):
+            if REAL == "mujoco" and ck.stem.split("_")[1] not in ("ep003", "ep005", "ep008", "ep012", "ep020", "ep060"):
+                continue      # MuJoCo-real rollouts are slower: evaluate a subset of checkpoints
             agents[f"bc_{name}_{ck.stem.split('_')[1]}"] = load_policy(ck)
+    if REAL == "mujoco":      # every agent also with integral action (rejects unmodelled static loads)
+        agents.update({f"{k}+I": IntegralAction(v) for k, v in list(agents.items())})
     outcomes = {}
     for a_name, pol in agents.items():
         t = time.time()

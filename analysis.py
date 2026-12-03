@@ -36,7 +36,7 @@ def sigmoid(x):
 def analyze(res: Path):
     d = np.load(res / "eval_outcomes.npz")
     agents = sorted({k.split("|")[0] for k in d.files})
-    bc = [a for a in agents if a.startswith("bc_")]
+    bc = [a for a in agents if a.startswith("bc_") and not a.endswith("+I")]
     rate = {(a, e): float(d[f"{a}|{e}"].mean()) for a in agents for e in ENVS}
     n = {e: len(d[f"{agents[0]}|{e}"]) for e in ENVS}
 
@@ -97,7 +97,10 @@ def analyze(res: Path):
     c_real = np.mean([pred["real_only"][B] * np.sqrt(B) for B in budgets])
     equiv_n = float((c_real / pred["calibrated_sim+small_real"][20]) ** 2)
 
-    summary = {"n_trials": n, "table": rows, "sim_to_real_gap_over_checkpoints": gap,
+    integral = {a: {"without_I": rate[(a, "real")], "with_I": rate[(a + "+I", "real")],
+                    "calibrated_sim_with_I": rate[(a + "+I", "calibrated_sim")]}
+                for a in agents if not a.endswith("+I") and a + "+I" in agents}
+    summary = {"n_trials": n, "table": rows, "integral_action_real_success": integral, "sim_to_real_gap_over_checkpoints": gap,
                "small_to_large_prediction_MAE": pred, "wilson95_coverage_real_only": coverage,
                "real_only_trials_needed_to_match_combined_at_20": equiv_n,
                "best_real_checkpoint": bc[int(np.argmax(real))]}
@@ -123,6 +126,7 @@ def figures(res, d, bc, rate, n, pred, budgets):
             ax.plot(ep, y, "o-", color=COL[e], label=LBL[e], lw=2 if e == "real" else 1.5)
             ax.fill_between(ep, lo, hi, color=COL[e], alpha=0.15)
         ax.set_xscale("log"); ax.set_xlabel("training epoch (checkpoint)")
+        ax.set_xticks(ep); ax.set_xticklabels([str(x) for x in ep]); ax.minorticks_off()
         ax.set_title(f"BC trained on {pol}-sim demos")
     axes[0].set_ylabel("success rate (Wilson 95% CI)")
     axes[0].legend(frameon=False, loc="lower right")
@@ -167,6 +171,6 @@ def print_summary(s, bc, rate):
     print(f"{'agent':28s} {'nomSim':>7s} {'calSim':>7s} {'real':>7s}")
     for r in s["table"]:
         print(f"{r['agent']:28s} {r['nominal_sim']:7.3f} {r['calibrated_sim']:7.3f} {r['real']:7.3f}")
-    print(json.dumps({k: s[k] for k in ("sim_to_real_gap_over_checkpoints", "small_to_large_prediction_MAE",
+    print(json.dumps({k: s[k] for k in ("integral_action_real_success", "sim_to_real_gap_over_checkpoints", "small_to_large_prediction_MAE",
                                         "wilson95_coverage_real_only", "real_only_trials_needed_to_match_combined_at_20",
                                         "best_real_checkpoint")}, indent=1))

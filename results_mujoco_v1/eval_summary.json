@@ -426,6 +426,7 @@
       "real_pos_err_mm_p50": 6.665484973614572
     }
   ],
+  "integral_action_real_success": {},
   "sim_to_real_gap_over_checkpoints": {
     "nominal_sim": {
       "mean_abs_error_vs_real": 0.4446388888888889,

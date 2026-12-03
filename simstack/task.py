@@ -93,3 +93,28 @@ def rollout(sim: ArmSim, policy, goals, q0, move_T=None, action_noise=0.0, rng=N
     if record:
         out["traj"] = {k: np.stack(v, 1) for k, v in rec.items()}   # (B, T, ...)
     return out
+
+
+class IntegralAction:
+    """Wraps any policy (expert or learned) with joint-space integral action toward the goal.
+
+    Static disturbances the model does not know (payload, cable, friction, wrong gravity model) leave a
+    constant error under P-only feedback. Integrating e = IK(goal) - q once the arm is near the goal removes
+    it. Anti-windup: integration is gated on time and error size, and the correction is clipped.
+    """
+
+    def __init__(self, policy, ki: float = 4.0, t_on: float = 0.9, gate: float = 0.08, clip: float = 0.06):
+        self.policy, self.ki, self.t_on, self.gate, self.clip = policy, ki, t_on, gate, clip
+
+    def plan(self, q0, goals, move_T):
+        if hasattr(self.policy, "plan"):
+            self.policy.plan(q0, goals, move_T)
+        self.q_goal = ik(goals)
+        self.I = np.zeros_like(q0)
+
+    def __call__(self, q_obs, qd_obs, goals, t):
+        a = self.policy(q_obs, qd_obs, goals, t)
+        e = wrap(self.q_goal - q_obs)
+        on = (t >= self.t_on)[:, None] & (np.abs(e).max(1, keepdims=True) < self.gate)
+        self.I = np.clip(self.I + on * e * CTRL_DT, -self.clip / self.ki, self.clip / self.ki)
+        return a + self.ki * self.I

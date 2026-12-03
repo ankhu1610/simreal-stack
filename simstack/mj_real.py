@@ -24,7 +24,9 @@ from .arm import G, PHYS_DT, SUBSTEPS, real_twin_params
 @dataclass
 class UnmodelledEffects:
     gear_stiffness: np.ndarray = field(default_factory=lambda: np.array([450.0, 300.0, 80.0]))   # Nm/rad
-    gear_damping: np.ndarray = field(default_factory=lambda: np.array([1.0, 0.6, 0.12]))         # Nm s/rad
+    # v2: realistic gearbox damping. v1 used [1.0, 0.6, 0.12], which left the output-encoder servo in a
+    # non-collocated limit cycle (1.8 deg wrist wobble while holding still) - a robot nobody would ship.
+    gear_damping: np.ndarray = field(default_factory=lambda: np.array([4.0, 2.5, 0.5]))          # Nm s/rad
     cable_k: float = 1.2              # Nm/rad, shoulder cable bundle
     cable_ref: float = 1.0            # rad, shoulder angle where the cable is relaxed
     payload_mass: float = 0.15        # kg
@@ -67,6 +69,7 @@ def build_real_mjcf(eff: UnmodelledEffects) -> str:
     acts = "\n".join(f'    <motor name="m_{n}" joint="motor_{n}" gear="1"/>' for n in names)
     return f"""<mujoco model="planar3dof_real">
   <compiler angle="radian" autolimits="true"/>
+  <size memory="256K"/>
   <option timestep="{PHYS_DT}" gravity="0 {-G} 0" integrator="implicitfast">
     <flag contact="disable"/>
   </option>

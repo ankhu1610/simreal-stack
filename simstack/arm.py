@@ -37,6 +37,13 @@ class ArmParams:
     motor_gain: np.ndarray | float = 1.0      # torque-constant error multiplier
     latency_steps: np.ndarray | int = 0       # actuation latency in physics steps
     obs_noise: float = 0.0                    # encoder noise std [rad]
+    # ---- optional structure (off by default). Each may be shared or per batch element (for sysid batches).
+    payload_mass: np.ndarray | float = 0.0    # point mass at the tip [kg]                     scalar or (B,)
+    payload_offset: np.ndarray = field(default_factory=lambda: _a([0.0, 0.0]))  # from tip, link frame (2,) or (B,2)
+    cable_k: np.ndarray | float = 0.0         # shoulder cable spring [Nm/rad]                   scalar or (B,)
+    cable_ref: np.ndarray | float = 0.0       # shoulder angle where the cable is relaxed [rad]  scalar or (B,)
+    gear_k: np.ndarray | None = None          # gearbox stiffness [Nm/rad]; None = rigid gears   (3,) or (B,3)
+    gear_c: np.ndarray | None = None          # gearbox damping [Nm s/rad]                       (3,) or (B,3)
 
     def copy(self, **kw) -> "ArmParams":
         return replace(self, **kw)
@@ -127,15 +134,31 @@ def mass_and_gravity(q: np.ndarray, p: ArmParams):
         M += mi_b * (Jx[:, :, None] * Jx[:, None, :] + Jy[:, :, None] * Jy[:, None, :])
         M += Ii_b * np.outer(Jw, Jw)[None]
         g += np.broadcast_to(mi, (B,))[:, None] * G * Jy
+    mp = np.asarray(p.payload_mass, dtype=np.float64)
+    if np.any(mp != 0):                      # off-centre tip payload (point mass)
+        off = np.broadcast_to(np.asarray(p.payload_offset, dtype=np.float64), (B, 2))
+        rx = c[:, 2] * off[:, 0] - s[:, 2] * off[:, 1]
+        ry = s[:, 2] * off[:, 0] + c[:, 2] * off[:, 1]
+        Jpx, Jpy = np.zeros((B, 3)), np.zeros((B, 3))
+        for k in range(3):
+            Jpx[:, k] = -ry - sum(L[j] * s[:, j] for j in range(k, 3))
+            Jpy[:, k] = rx + sum(L[j] * c[:, j] for j in range(k, 3))
+        mp_b = np.broadcast_to(mp, (B,))
+        M += mp_b[:, None, None] * (Jpx[:, :, None] * Jpx[:, None, :] + Jpy[:, :, None] * Jpy[:, None, :])
+        g += mp_b[:, None] * G * Jpy
+    ck = np.asarray(p.cable_k, dtype=np.float64)
+    if np.any(ck != 0):                      # shoulder cable spring: V = k/2 (q0 - ref)^2
+        g[:, 0] += ck * (q[:, 0] - p.cable_ref)
     return M, g
 
 
 def _tile_params(p: ArmParams, reps: int) -> ArmParams:
     """Repeat per-element (B,3) parameters so they match a stacked batch of reps*B."""
-    def t(x):
+    def t(x, per_elem_ndim):
         x = np.asarray(x)
-        return np.tile(x, (reps,) + (1,) * (x.ndim - 1)) if x.ndim == 2 else x
-    return p.copy(m=t(p.m))
+        return np.tile(x, (reps,) + (1,) * (x.ndim - 1)) if x.ndim == per_elem_ndim else x
+    return p.copy(m=t(p.m, 2), payload_mass=t(p.payload_mass, 1), payload_offset=t(p.payload_offset, 2),
+                  cable_k=t(p.cable_k, 1), cable_ref=t(p.cable_ref, 1))
 
 
 def bias_forces(q, qd, p: ArmParams, eps: float = 1e-6):
@@ -170,7 +193,11 @@ def motor_gain_b(p: ArmParams):
 
 
 class ArmSim:
-    """Batched arm. step_control() applies one 50 Hz joint-target command (10 physics steps)."""
+    """Batched arm. step_control() applies one 50 Hz joint-target command (10 physics steps).
+
+    With params.gear_k set, each joint is a two-mass system: motor rotor (inertia = armature, with friction)
+    coupled to the link through a torsional spring/damper; the servo closes the loop on the link-side encoder.
+    """
 
     MAX_LAT = 40
 
@@ -185,9 +212,13 @@ class ArmSim:
     def reset(self, q0: np.ndarray, qd0: np.ndarray | None = None):
         self.q = np.array(q0, dtype=np.float64).reshape(self.B, 3)
         self.qd = np.zeros_like(self.q) if qd0 is None else np.array(qd0, dtype=np.float64)
+        g = gravity(self.q, self.p)
+        if self.p.gear_k is not None:        # motors start at static equilibrium: k (qm - q) = g
+            self.qm = self.q + g / self.p.gear_k
+            self.qmd = self.qd.copy()
         # command history buffer: before any command, servos hold the initial pose (with gravity comp)
         k = self.p.kp * motor_gain_b(self.p)
-        hold = self.q + np.divide(gravity(self.q, self.p), k, out=np.zeros_like(self.q), where=k > 0)
+        hold = self.q + np.divide(g, k, out=np.zeros_like(self.q), where=k > 0)
         self.hist = np.repeat(hold[None], self.MAX_LAT + 1, axis=0)
         self.t = 0.0
         return self.observe()
@@ -207,6 +238,16 @@ class ArmSim:
         target = self.hist[self.lat, np.arange(self.B)]
         tau = np.clip(p.kp * (target - self.q) - p.kd * self.qd, -p.tau_max, p.tau_max) * motor_gain_b(p)
         M, h, g = bias_forces(self.q, self.qd, p)
+        if p.gear_k is not None:
+            spring = p.gear_k * (self.qm - self.q) + p.gear_c * (self.qmd - self.qd)
+            qdd = np.linalg.solve(M, (spring - h - g)[..., None])[..., 0]
+            fric = p.viscous * self.qmd + p.coulomb * np.tanh(self.qmd / 0.02)
+            qmdd = (tau - fric - spring) / p.armature
+            self.qd = self.qd + PHYS_DT * qdd
+            self.q = self.q + PHYS_DT * self.qd
+            self.qmd = self.qmd + PHYS_DT * qmdd
+            self.qm = self.qm + PHYS_DT * self.qmd
+            return
         arm = np.broadcast_to(np.asarray(p.armature), (self.B, 3))
         M = M + arm[:, :, None] * np.eye(3)[None]
         fric = p.viscous * self.qd + p.coulomb * np.tanh(self.qd / 0.02)

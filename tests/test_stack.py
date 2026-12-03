@@ -115,3 +115,37 @@ def test_mujoco_real_arm_has_unmodelled_flex():
     flex = np.stack([d.qpos[1::2] for d in arm.data])
     assert np.isfinite(arm.q).all()
     assert np.abs(flex).max() > 1e-3          # visible gear deflection (> 0.06 deg) under gravity + payload
+
+
+def test_extended_terms_conserve_energy():
+    """Payload and cable spring are conservative: total energy must be preserved without friction or control."""
+    P = nominal_params().copy(viscous=np.zeros(3), coulomb=np.zeros(3), kp=np.zeros(3), kd=np.zeros(3),
+                              payload_mass=0.15, payload_offset=np.array([0.02, -0.025]), cable_k=1.2, cable_ref=1.0)
+    s = ArmSim(P, 1)
+    s.reset(np.array([[0.9, 0.4, -0.2]]))
+
+    def energy():
+        M = bias_forces(s.q, s.qd, P)[0][0] + np.diag(P.armature)
+        th = np.cumsum(s.q[0])
+        V = sum(P.m[i] * G * (sum(P.L[j] * np.sin(th[j]) for j in range(i)) + 0.5 * P.L[i] * np.sin(th[i]))
+                for i in range(3))
+        tip_y = sum(P.L[j] * np.sin(th[j]) for j in range(3))
+        V += P.payload_mass * G * (tip_y + np.sin(th[2]) * P.payload_offset[0] + np.cos(th[2]) * P.payload_offset[1])
+        V += 0.5 * P.cable_k * (s.q[0, 0] - P.cable_ref) ** 2
+        return 0.5 * s.qd[0] @ M @ s.qd[0] + V
+
+    e0 = energy()
+    for _ in range(25):
+        s.step_control(np.zeros((1, 3)))
+    assert abs(energy() - e0) / abs(e0) < 0.05
+
+
+def test_flexible_gear_model_holds_still():
+    P = nominal_params().copy(gear_k=np.array([450.0, 300.0, 80.0]), gear_c=np.array([4.0, 2.5, 0.5]))
+    from simstack.task import sample_starts
+    s = ArmSim(P, 4)
+    q0 = sample_starts(np.random.default_rng(0), 4)
+    s.reset(q0)
+    for _ in range(25):
+        s.step_control(s.hist[0])
+    assert np.abs(s.q - q0).max() < 1e-3
