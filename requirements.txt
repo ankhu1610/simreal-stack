@@ -1,0 +1,8 @@
+numpy
+scipy
+pandas
+matplotlib
+PyYAML
+torch
+pytest
+mujoco==3.17.0 ; python_version < '3.13'

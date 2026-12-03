@@ -1,0 +1,58 @@
+{
+  "injected": {
+    "lab_b/episode_0153.csv": "nan",
+    "lab_b/episode_0157.csv": "unit_mix",
+    "lab_c/run_0302.npz": "time_reversal",
+    "lab_c/run_0305.npz": "truncated"
+  },
+  "caught": {
+    "lab_b/episode_0153.csv": [
+      "finite",
+      "joint_limits",
+      "vel_consistency",
+      "goal_fk_consistency"
+    ],
+    "lab_b/episode_0157.csv": [
+      "goal_fk_consistency"
+    ],
+    "lab_c/run_0302.npz": [
+      "monotonic_time",
+      "declared_rate",
+      "joint_limits",
+      "vel_consistency",
+      "goal_fk_consistency"
+    ],
+    "lab_c/run_0305.npz": [
+      "min_length_2s",
+      "joint_limits",
+      "vel_consistency",
+      "goal_fk_consistency"
+    ]
+  },
+  "false_positives": {
+    "lab_b/episode_0275.csv": [
+      "vel_consistency"
+    ]
+  },
+  "manifest_counts": {
+    "files": 450,
+    "accepted": 445,
+    "quarantined": 5,
+    "per_source": {
+      "lab_a": 150,
+      "lab_b": 147,
+      "lab_c": 148
+    }
+  },
+  "version": "3e1ec2bcf161",
+  "snapshot": {
+    "data_file_hash_matches": true,
+    "content_hash_matches": true,
+    "registry_unchanged": true,
+    "episode_count_matches": true,
+    "all_finite": true,
+    "within_joint_limits": true,
+    "uniform_50hz": true,
+    "RELEASE_OK": true
+  }
+}

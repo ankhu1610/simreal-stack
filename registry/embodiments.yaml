@@ -1,0 +1,57 @@
+# Embodiment registry: the single source of truth for how each data source maps to the canonical schema.
+#
+# Canonical schema (per episode, 50 Hz):
+#   t [s] | q [rad] (shoulder, elbow, wrist) | qd [rad/s] | action [rad, joint targets] | goal [x m, y m, phi rad]
+#   Frame: robot base frame, x forward, y up, angles counter-clockwise positive.
+
+canonical:
+  robot: planar3dof-v1
+  joints: [shoulder, elbow, wrist]
+  rate_hz: 50
+  joint_limits_rad:
+    shoulder: [-0.5, 3.2]
+    elbow: [-2.9, 0.5]
+    wrist: [-3.2, 1.0]
+  link_lengths_m: [0.30, 0.25, 0.15]
+
+sources:
+  lab_a:
+    format: npz
+    rate_hz: 50
+    time_unit: s
+    angle_unit: rad
+    length_unit: m
+    joint_order: [shoulder, elbow, wrist]
+    joint_sign: [1, 1, 1]
+    joint_offset_rad: [0.0, 0.0, 0.0]
+    base_offset_m: [0.0, 0.0]
+    fields: {t: timestamp_s, q: joint_pos_rad, qd: joint_vel_rad_s, action: action_joint_target_rad, goal: goal_xyphi}
+
+  lab_b:
+    format: csv
+    rate_hz: 25
+    time_unit: ms
+    angle_unit: deg
+    length_unit: mm
+    joint_order: [shoulder, elbow, wrist]
+    joint_sign: [1, 1, 1]
+    joint_offset_rad: [0.0, 0.0, 0.0]
+    base_offset_m: [0.0, 0.0]
+    fields:
+      t: time_ms
+      q: [pos_j1_deg, pos_j2_deg, pos_j3_deg]
+      qd: [vel_j1_dps, vel_j2_dps, vel_j3_dps]
+      action: [cmd_j1_deg, cmd_j2_deg, cmd_j3_deg]
+      goal: [goal_x_mm, goal_y_mm, goal_phi_deg]
+
+  lab_c:
+    format: npz
+    rate_hz: 50
+    time_unit: s
+    angle_unit: rad
+    length_unit: m
+    joint_order: [wrist, elbow, shoulder]   # stored reversed
+    joint_sign: [1, -1, 1]                  # in canonical order: elbow encoder counts the other way
+    joint_offset_rad: [1.5707963267948966, 0.0, 0.0]  # shoulder encoder zero is at vertical
+    base_offset_m: [0.0, 0.10]              # goals logged in world frame; robot sits on a 10 cm riser
+    fields: {t: ts, q: qpos, qd: qvel, action: ctrl, goal: target_world}

@@ -1,0 +1,7 @@
+data/raw_*/
+checkpoints/
+__pycache__/
+.pytest_cache/
+results/eval_outcomes.npz
+results/sysid_traces.npz
+.venv/

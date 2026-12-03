@@ -1,0 +1,34 @@
+<mujoco model="planar3dof">
+  <compiler angle="radian" autolimits="true"/>
+  <option timestep="0.002" gravity="0 -9.81 0" integrator="Euler">
+    <flag contact="disable"/>
+  </option>
+  <worldbody>
+      <body name="link0" pos="0 0 0">
+        <joint name="shoulder" type="hinge" axis="0 0 1" armature="0.02"
+               damping="0.1" frictionloss="0.2"/>
+        <inertial pos="0.15 0 0" mass="1.2" diaginertia="9e-06 0.009 0.009"/>
+        <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.02" contype="0" conaffinity="0" mass="0"/>
+        
+      <body name="link1" pos="0.3 0 0">
+        <joint name="elbow" type="hinge" axis="0 0 1" armature="0.015"
+               damping="0.08" frictionloss="0.15"/>
+        <inertial pos="0.125 0 0" mass="0.8" diaginertia="4.166666666666667e-06 0.004166666666666667 0.004166666666666667"/>
+        <geom type="capsule" fromto="0 0 0 0.25 0 0" size="0.02" contype="0" conaffinity="0" mass="0"/>
+        
+      <body name="link2" pos="0.25 0 0">
+        <joint name="wrist" type="hinge" axis="0 0 1" armature="0.008"
+               damping="0.02" frictionloss="0.05"/>
+        <inertial pos="0.075 0 0" mass="0.4" diaginertia="7.499999999999999e-07 0.0007499999999999999 0.0007499999999999999"/>
+        <geom type="capsule" fromto="0 0 0 0.15 0 0" size="0.02" contype="0" conaffinity="0" mass="0"/>
+        
+      </body>
+      </body>
+      </body>
+  </worldbody>
+  <actuator>
+    <position name="servo_shoulder" joint="shoulder" kp="150.0" kv="6.0" forcelimited="true" forcerange="-15.0 15.0"/>
+    <position name="servo_elbow" joint="elbow" kp="100.0" kv="4.0" forcelimited="true" forcerange="-10.0 10.0"/>
+    <position name="servo_wrist" joint="wrist" kp="30.0" kv="1.0" forcelimited="true" forcerange="-4.0 4.0"/>
+  </actuator>
+</mujoco>

@@ -1,0 +1,67 @@
+{
+  "dynamics_terms": {
+    "mass_matrix_max_abs_err": 2.220446049250313e-16,
+    "mass_matrix_max_rel_err": 7.779115326971169e-16,
+    "bias_force_max_abs_err_Nm": 5.022107174568191e-10,
+    "bias_force_scale_Nm": 7.7866046526564565
+  },
+  "trajectory_parity_deg": {
+    "nominal_no_coulomb": {
+      "rmse": 0.007826285813126282,
+      "max": 0.09328054908852985,
+      "per_joint_rmse": [
+        0.013149924442616926,
+        0.0027227215136099115,
+        0.0018489249846916007
+      ],
+      "seconds_ours_batched": 0.28356146812438965,
+      "seconds_mujoco": 0.05350685119628906
+    },
+    "nominal_with_coulomb": {
+      "rmse": 0.033489725434079604,
+      "max": 0.3413842404937044,
+      "per_joint_rmse": [
+        0.053996234351167606,
+        0.015613601202599246,
+        0.014328547111626242
+      ],
+      "seconds_ours_batched": 0.28218746185302734,
+      "seconds_mujoco": 0.06357359886169434
+    },
+    "real_twin_params_noise_off": {
+      "rmse": 0.1063896785468477,
+      "max": 0.8844815645762333,
+      "per_joint_rmse": [
+        0.17390805776978263,
+        0.04525606658392712,
+        0.0407942028234141
+      ],
+      "seconds_ours_batched": 0.2878849506378174,
+      "seconds_mujoco": 0.06450653076171875
+    }
+  },
+  "task_parity": {
+    "expert_nominal_belief_on_nominal": {
+      "ours": {
+        "success": 1.0,
+        "pos_err_mm_p50": 7.369949018072114e-13
+      },
+      "mujoco": {
+        "success": 1.0,
+        "pos_err_mm_p50": 0.0074151778990210835
+      },
+      "episode_agreement": 1.0
+    },
+    "expert_nominal_belief_on_real_twin": {
+      "ours": {
+        "success": 0.985,
+        "pos_err_mm_p50": 2.520195582064706
+      },
+      "mujoco": {
+        "success": 0.99,
+        "pos_err_mm_p50": 2.466056043721043
+      },
+      "episode_agreement": 0.995
+    }
+  }
+}
