@@ -5,3 +5,5 @@ __pycache__/
 results/eval_outcomes.npz
 results/sysid_traces.npz
 .venv/
+results_mujoco_real/eval_outcomes.npz
+results_mujoco_real/sysid_traces.npz

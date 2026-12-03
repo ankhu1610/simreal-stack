@@ -1,10 +1,15 @@
 """End-to-end pipeline. Usage: python run_all.py [stage ...]   stages: data sysid data_cal train eval analyze
 
+Which robot plays "real" is set by the SIMSTACK_REAL environment variable:
+  twin    (default) same-model-class twin in the custom engine            -> results/
+  mujoco  MuJoCo arm with unmodelled dynamics (needs the 3.12 venv)        -> results_mujoco_real/
+
 Every stage writes to data/ or results/ and later stages read those files, so stages can be rerun alone.
 """
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -19,8 +24,19 @@ from simstack import sysid as S
 ROOT = Path(__file__).parent
 REG = ROOT / "registry/embodiments.yaml"
 DS = ROOT / "data/datasets"
-RES = ROOT / "results"
+REAL = os.environ.get("SIMSTACK_REAL", "twin")
+assert REAL in ("twin", "mujoco"), REAL
+SUFFIX = "" if REAL == "twin" else "_mujoco_real"
+RES = ROOT / ("results" + SUFFIX)
 RES.mkdir(exist_ok=True)
+
+
+def make_real(n, seed=0):
+    """The black-box 'physical' robot for this run."""
+    if REAL == "mujoco":
+        from simstack.mj_real import MjRealArm
+        return MjRealArm(n, seed=seed)
+    return RealArm(n, seed=seed)
 N_PER_LAB = 150
 
 
@@ -53,13 +69,18 @@ def stage_data():
 def stage_sysid():
     rng = np.random.default_rng(1)
     q0, cmds = S.excitation_commands(rng, 6)
-    y = S.run_commands(RealArm(6, seed=3), q0, cmds)               # 24 s of 'robot time'
+    y = S.run_commands(make_real(6, seed=3), q0, cmds)               # 24 s of 'robot time'
     sid = S.SysID(q0, cmds, y)
     t = time.time()
     theta, rep = sid.fit()
-    P = sid.params().copy(obs_noise=rep["fit_rmse_rad"])           # residual at the optimum = sensor noise estimate
+    # Sensor noise: white noise dominates sample-to-sample differences of the residual, while model error is smooth,
+    # so std(diff(residual))/sqrt(2) estimates noise even when the model is wrong.
+    resid = S.run_commands(ArmSim(sid.params().copy(obs_noise=0.0), 6), q0, cmds) - y
+    noise = float(np.std(np.diff(resid, axis=1)) / np.sqrt(2))
+    rep["noise_estimate_rad"] = noise
+    P = sid.params().copy(obs_noise=noise)
     q0h, cmdh = S.excitation_commands(np.random.default_rng(99), 8, amp=0.45)
-    yh = S.run_commands(RealArm(8, seed=7), q0h, cmdh)
+    yh = S.run_commands(make_real(8, seed=7), q0h, cmdh)
     out = {"fit_seconds": time.time() - t, **rep, "params": dict(zip(S.PARAM_NAMES, np.exp(theta).tolist())),
            "heldout_rmse_deg": {"nominal": S.tracking_rmse(nominal_params(), q0h, cmdh, yh),
                                 "calibrated": S.tracking_rmse(P, q0h, cmdh, yh)},
@@ -77,15 +98,18 @@ def calibrated_params():
 
 def stage_data_cal():
     P = calibrated_params()
-    build_raw_sources(P.copy(obs_noise=0.0), P, N_PER_LAB, ROOT / "data/raw_calibrated", seed=10)
-    man = harmonize(ROOT / "data/raw_calibrated", REG, DS, "demos_calibrated")
-    print("data_cal:", man["counts"], validate_snapshot(DS, "demos_calibrated", REG)["RELEASE_OK"])
+    name = "demos_calibrated" + SUFFIX
+    build_raw_sources(P.copy(obs_noise=0.0), P, N_PER_LAB, ROOT / ("data/raw_calibrated" + SUFFIX), seed=10)
+    man = harmonize(ROOT / ("data/raw_calibrated" + SUFFIX), REG, DS, name)
+    print("data_cal:", man["counts"], validate_snapshot(DS, name, REG)["RELEASE_OK"])
 
 
 def stage_train():
     from simstack.policy import train_bc
     logs = {}
-    for name in ("nominal", "calibrated"):
+    for name in ("nominal", "calibrated" + SUFFIX):
+        if name == "nominal" and SUFFIX and (ROOT / "checkpoints/nominal").exists():
+            continue      # nominal-sim policies do not depend on which robot is 'real': reuse them
         t = time.time()
         logs[name] = train_bc(DS / f"demos_{name}.npz", ROOT / f"checkpoints/{name}")
         logs[name]["seconds"] = time.time() - t
@@ -103,11 +127,11 @@ def stage_eval(n_sim=500, n_real=2000):
     goals, q0, mT = sample_goals(rng, N), sample_starts(rng, N), rng.uniform(1.0, 1.4, N)
     envs = {"nominal_sim": lambda n: ArmSim(nominal_params(), n, seed=1),
             "calibrated_sim": lambda n: ArmSim(P, n, seed=2),
-            "real": lambda n: RealArm(n, seed=3)}
+            "real": lambda n: make_real(n, seed=3)}
     sizes = {"nominal_sim": n_sim, "calibrated_sim": n_sim, "real": n_real}
     agents = {"expert_nominal": Expert(nominal_params()), "expert_calibrated": Expert(P)}
-    for name in ("nominal", "calibrated"):
-        for ck in sorted((ROOT / f"checkpoints/{name}").glob("*.pt")):
+    for name, folder in (("nominal", "nominal"), ("calibrated", "calibrated" + SUFFIX)):
+        for ck in sorted((ROOT / f"checkpoints/{folder}").glob("*.pt")):
             agents[f"bc_{name}_{ck.stem.split('_')[1]}"] = load_policy(ck)
     outcomes = {}
     for a_name, pol in agents.items():

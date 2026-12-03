@@ -99,3 +99,19 @@ def test_mujoco_dynamics_match():
     M_mj, b_mj = mj.mj_mass_and_bias(P, q, qd)
     assert np.abs(M - M_mj).max() < 1e-10
     assert np.abs(h + g - b_mj).max() < 1e-6
+
+
+def test_mujoco_real_arm_has_unmodelled_flex():
+    """The MuJoCo 'real' arm must stay stable and its gearboxes must actually deflect under load."""
+    try:
+        from simstack.mj_real import MjRealArm
+    except (ImportError, OSError) as e:
+        pytest.skip(f"MuJoCo unavailable here: {e}")
+    from simstack.task import sample_starts
+    arm = MjRealArm(4, seed=0)
+    arm.reset(sample_starts(np.random.default_rng(0), 4))
+    for _ in range(25):
+        arm.step_control(arm.hist[0])
+    flex = np.stack([d.qpos[1::2] for d in arm.data])
+    assert np.isfinite(arm.q).all()
+    assert np.abs(flex).max() > 1e-3          # visible gear deflection (> 0.06 deg) under gravity + payload

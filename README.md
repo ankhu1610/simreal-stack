@@ -20,6 +20,7 @@ before you can trust that number? Full problem statement: [PROBLEM_STATEMENT.md]
 | **Checkpoint selection** | Nominal sim picks a checkpoint that reaches **87.8%** real. Calibrated sim picks one that reaches **99.9%** real |
 | **Training on calibrated sim** | Best real success **91.4% → 100%** (N=2000) |
 | **MuJoCo parity** | Same arm generated as MJCF from the same parameters. Mass matrix equal to **machine precision** (2e-16) and bias forces within 5e-10 Nm. Trajectories agree to **0.008°** RMSE (0.033° with Coulomb friction). Task outcome agrees on **99.5%** of episodes |
+| **Stress test (MuJoCo-real, unmodelled dynamics)** | Calibration still cuts tracking error **81%** and ranks checkpoints far better (Spearman 0.83 vs 0.38), but absolute success is over-predicted by 31 pt. Honest limits are [below](#stress-test-mujoco-as-real-with-dynamics-the-model-cannot-represent) |
 | **Small → large prediction** | With **20 real trials** per checkpoint, calibrated sim + real gives **1.8 pt** error vs the N=2000 truth. Real trials alone need **~74 trials** to match that. Wilson 95% CIs reach **96–97%** empirical coverage |
 
 ![checkpoint curves](results/figs/checkpoint_curves.png)
@@ -35,6 +36,50 @@ calibrated-sim data closes the gap, and the nominal sim now **under**-predicts r
 </p>
 
 ![sysid](results/figs/sysid_heldout.png)
+
+## Stress test: MuJoCo as "real", with dynamics the model cannot represent
+
+The twin above shares the custom engine's equations, so calibration can be near perfect. To test the
+pipeline under **model-class mismatch** (the real sim-to-real situation), "real" becomes a MuJoCo arm
+([simstack/mj_real.py](simstack/mj_real.py)) with effects the custom engine has no terms for:
+
+| Unmodelled effect | Value |
+|---|---|
+| Flexible gearboxes (motor rotor → torsional spring → link), servo on output encoder | k = 450 / 300 / 80 Nm/rad |
+| Cable bundle spring on the shoulder | 1.2 Nm/rad |
+| Off-centre gripper payload at the tip | 150 g, offset (20, −25) mm |
+| Hard-constraint Coulomb friction, implicit-fast integrator | MuJoCo `frictionloss` |
+
+The pipeline runs unchanged (`SIMSTACK_REAL=mujoco .venv\Scripts\python run_all.py sysid data_cal train eval analyze`).
+Results are in [results_mujoco_real/](results_mujoco_real/).
+
+| Metric | Twin (same model class) | MuJoCo-real (mismatch) |
+|---|---|---|
+| Held-out tracking RMSE, nominal → calibrated | 4.90° → 0.115° (−98%) | 5.87° → 1.14° (**−81%**) |
+| Latency recovered | 10 / 10 steps | 10 / 10 steps |
+| Fitted parameters | within 2% of truth | **physically distorted** (wrist mass ×3.0, damping ×2.5–6.2) |
+| Sim vs real error over checkpoints: nominal / calibrated | 19.4 / 0.5 pt | 44.5 / **31.8 pt** |
+| Checkpoint rank correlation: nominal / calibrated | 0.59 / 0.997 | 0.38 / **0.83** |
+| Calibrated sim picks the best real checkpoint | yes | **yes** (ep008: 14.6% real) |
+| Best real success | 100% | **27.7%** (calibrated expert) |
+
+![MuJoCo-real sysid](results_mujoco_real/figs/sysid_heldout.png)
+
+**What this shows:**
+1. **Calibration still helps, but cannot close an unmodelled gap.** Tracking error drops 81%, yet the real
+   wrist shows a gear-flex oscillation (black trace) that no parameter of the custom engine can produce.
+2. **Distorted parameters are a diagnostic.** When a fit needs a ×3 wrist mass and ×6 damping to match, the
+   model class is wrong. Here they absorb the payload and the gear dynamics.
+3. **The calibrated sim is still the better ranking tool** (Spearman 0.83 vs 0.38, and it picks the best real
+   checkpoint), even though its absolute success rates are 31 pt too optimistic.
+4. **A single global bias correction fails.** The sim's bias varies by checkpoint, so "calibrated sim + 20 real
+   trials" (27 pt error) is far worse than **20 real trials alone (2.6 pt)**. With a mismatched model, small
+   real tests are the trustworthy number, and the sim is best used for ranking.
+5. **The 5 mm task needs disturbance rejection.** The payload and cable add static torques. P-only feedback
+   leaves 2.5–7 mm errors, which an integral term or a richer model would remove.
+
+**Next fix (not yet done):** extend the identified model with the terms the residuals point to (tip payload
+mass + offset, a linear shoulder spring, a gear-flex mode), and add integral action to the policy.
 
 ## Pipeline
 
@@ -109,7 +154,8 @@ chess piece). A 1.5 cm tolerance was tried first. It hid the sim-to-real gap com
 scored 100%), so the tolerance was tightened.
 
 ## Limitations
-- **The calibrated sim matches "real" almost perfectly because both share one model class.** A
+- **On the twin, the calibrated sim matches "real" almost perfectly because both share one model class.**
+  The MuJoCo stress test above shows what happens when they don't. A
   physical arm adds unmodelled effects (gear backlash, cable forces, contact, temperature drift), so the
   calibrated-sim error would not reach 0.5 pt. This is also why the combined "sim + 20 real" estimator
   (1.8 pt) is worse here than calibrated sim alone (0.5 pt): when the sim is unbiased, the bias
